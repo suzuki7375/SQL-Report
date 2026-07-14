@@ -49,23 +49,12 @@ PARETO_COLUMNS = ["Error Code", "Fail Q'ty", "Failed Rate", "Cum%"]
 EQUIPMENT_PERFORMANCE_SHEET = "Equipment Performance"
 EQUIPMENT_PERFORMANCE_DATA_SHEET = "Equipment Performance Data"
 EQUIPMENT_PERFORMANCE_ITEMS = [
-    "Power(dBm)",
-    "Rxp_Slope",
-    "Txp_Slope",
-    "Vcc_Slope",
+    "dTxP",
+    "dRxP1",
+    "dVcc(%)",
 ]
 EQUIPMENT_PERFORMANCE_STATION_LIMIT = 4
-STATION_ORDER = [
-    "DDMI",
-    "RT",
-    "LT",
-    "HT",
-    "Burn In",
-    "3T BER",
-    "TC BER",
-    "ATS",
-    "Switch",
-]
+STATION_ORDER = ["ATS"]
 TRX_SQL_FILE = "800G_TRX_TEST.sql"
 MASTER_SQL_FILE = "MASTER.sql"
 
@@ -245,31 +234,15 @@ def ensure_unique_output_path(path: str) -> str:
 
 
 def classify_ch_number(value: str) -> str:
-    text = str(value) if value is not None else ""
+    text = str(value).upper() if value is not None else ""
     if "ATS" in text:
         return "ATS"
-    if "DDMI" in text:
-        return "DDMI"
-    if "TP2TP3_LT" in text or "_LT" in text:
-        return "LT"
-    if "TP2TP3_HT" in text or "_HT" in text:
-        return "HT"
-    if "TP2TP3_RT" in text or "_RT" in text:
-        return "RT"
     return "其他"
 
 
 def classify_ch_number_series(series: pd.Series) -> pd.Series:
     text = series.fillna("").astype(str).str.upper()
-    conditions = [
-        text.str.contains("ATS"),
-        text.str.contains("DDMI"),
-        text.str.contains("TP2TP3_LT") | text.str.contains("_LT"),
-        text.str.contains("TP2TP3_HT") | text.str.contains("_HT"),
-        text.str.contains("TP2TP3_RT") | text.str.contains("_RT"),
-    ]
-    choices = ["ATS", "DDMI", "LT", "HT", "RT"]
-    return pd.Series(np.select(conditions, choices, default="其他"), index=series.index, dtype="object")
+    return pd.Series(np.where(text.str.contains("ATS"), "ATS", "其他"), index=series.index, dtype="object")
 
 
 def find_column(columns: list[str], candidates: list[str]) -> str | None:
@@ -632,7 +605,7 @@ def build_component_error_codes(df: pd.DataFrame) -> dict[str, str]:
         print("⚠️ 找不到 CH_Pass_Fail 欄位，Error code 將為空白")
         return {}
 
-    target_categories = {"ATS", "DDMI", "RT", "LT", "HT"}
+    target_categories = {"ATS"}
     if "_category" in df.columns:
         source_df = df[df["_category"].isin(target_categories)]
     else:
@@ -688,7 +661,7 @@ def build_data_analysis_metrics(df: pd.DataFrame) -> dict[str, dict[str, float]]
     metrics: dict[str, dict[str, float]] = {}
     for station in STATION_ORDER:
         station_df = df[df["_station"] == station]
-        expected_count = 8 if station in {"DDMI", "RT", "LT", "HT"} else 24
+        expected_count = 24
         fpy_input = 0
         fpy_output = 0
         retest_input = 0
@@ -732,11 +705,11 @@ def build_failed_devices(df: pd.DataFrame) -> pd.DataFrame:
     sort_columns = determine_sort_columns(df)
     failed_tests: list[pd.DataFrame] = []
 
-    for category in ["ATS", "DDMI", "RT", "LT", "HT"]:
+    for category in ["ATS"]:
         category_df = df[df["_category"] == category]
         if category_df.empty:
             continue
-        expected_count = 24 if category == "ATS" else 8
+        expected_count = 24
         for _, group in category_df.groupby(component_column):
             tests = split_into_tests(group, expected_count, sort_columns)
             for test_df in tests:
@@ -768,11 +741,11 @@ def build_failed_component_records(df: pd.DataFrame) -> pd.DataFrame:
     sort_columns = determine_sort_columns(df)
     records: list[dict[str, str]] = []
 
-    for category in ["ATS", "DDMI", "RT", "LT", "HT"]:
+    for category in ["ATS"]:
         category_df = df[df["_category"] == category]
         if category_df.empty:
             continue
-        expected_count = 24 if category == "ATS" else 8
+        expected_count = 24
         for component_id, group in category_df.groupby(component_column):
             tests = split_into_tests(group, expected_count, sort_columns)
             for test_df in tests:
@@ -936,10 +909,6 @@ def populate_data_analysis_sheet(
         set_cell_value(ws, row, 4, data.get("retest_rate", 0))
 
     pareto_configs = [
-        ("DDMI", 28, 41),
-        ("RT", 43, 56),
-        ("LT", 58, 71),
-        ("HT", 73, 86),
         ("ATS", 88, 100),
     ]
 
@@ -989,22 +958,22 @@ def _build_station_name_order(series: pd.Series) -> list[str]:
     return station_names
 
 
-def populate_equipment_performance_sheet(workbook: Workbook, ddmi_df: pd.DataFrame) -> None:
-    if ddmi_df.empty:
-        print("⚠️ DDMI sheet 無資料，Equipment Performance 將為空")
+def populate_equipment_performance_sheet(workbook: Workbook, ats_df: pd.DataFrame) -> None:
+    if ats_df.empty:
+        print("⚠️ ATS sheet 無資料，Equipment Performance 將為空")
         return
 
-    equipment_column = find_equipment_column(list(ddmi_df.columns))
+    equipment_column = find_equipment_column(list(ats_df.columns))
     if not equipment_column:
         print("⚠️ 找不到 Equipment 欄位，Equipment Performance 將為空")
         return
 
-    station_column = find_station_column(list(ddmi_df.columns))
+    station_column = find_station_column(list(ats_df.columns))
     if not station_column:
         print("⚠️ 找不到 Station Name 欄位，Equipment Performance 將為空")
         return
 
-    source_df = ddmi_df.copy()
+    source_df = ats_df.copy()
     rename_map: dict[str, str] = {}
     for item in EQUIPMENT_PERFORMANCE_ITEMS:
         matched = _find_equipment_performance_column(list(source_df.columns), item)
@@ -1012,7 +981,7 @@ def populate_equipment_performance_sheet(workbook: Workbook, ddmi_df: pd.DataFra
             rename_map[matched] = item
         else:
             source_df[item] = np.nan
-            print(f"⚠️ DDMI 找不到 {item} 欄位，圖表將為空")
+            print(f"⚠️ ATS 找不到 {item} 欄位，圖表將為空")
     if rename_map:
         source_df = source_df.rename(columns=rename_map)
 
@@ -1194,7 +1163,7 @@ def main():
                 else:
                     print("⚠️ 找不到 MASTER.sql，Equipment 會留空")
 
-            categories = ["ATS", "DDMI", "LT", "HT", "RT", "其他"]
+            categories = ["ATS"]
             df["_category"] = classify_ch_number_series(df[CH_NUMBER_HEADER])
             workbook = load_output_workbook(base_dir)
             df = apply_error_codes(df)
@@ -1212,10 +1181,10 @@ def main():
 
             write_dataframe_to_sheet(workbook, "Failed Device", failed_devices)
             populate_data_analysis_sheet(workbook, metrics, failed_components)
-            ddmi_df = df[df["_category"] == "DDMI"].drop(columns=["_category"])
+            ats_df = df[df["_category"] == "ATS"].drop(columns=["_category"])
             if equipment_map:
-                ddmi_df = add_equipment_column(ddmi_df, equipment_map)
-            populate_equipment_performance_sheet(workbook, ddmi_df)
+                ats_df = add_equipment_column(ats_df, equipment_map)
+            populate_equipment_performance_sheet(workbook, ats_df)
             workbook.save(out_path)
 
             print("📁 Excel 已輸出：", out_path)
