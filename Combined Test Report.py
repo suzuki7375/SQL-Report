@@ -268,6 +268,16 @@ def export_report_dataframe(module, start_date: str, end_date: str) -> pd.DataFr
     return df
 
 
+def normalize_error_code_label(value: object) -> str:
+    text = "" if pd.isna(value) else str(value).strip()
+    if not text or text.lower() in {"0", "0.0", "nan", "none", "null"}:
+        return ""
+    for separator in ("=", ":", ";"):
+        text = text.split(separator, 1)[0].strip()
+    if not text:
+        return ""
+    return text.split(" ", 1)[0].strip().upper()
+
 def find_location_column(columns: list[str]) -> str | None:
     candidates = [
         "location",
@@ -832,7 +842,7 @@ def build_error_code_summary(report_results: dict[str, dict[str, object]]) -> pd
         error_code_header = getattr(module, "ERROR_CODE_HEADER", ERROR_CODE_HEADER_DEFAULT)
         if error_code_header not in df.columns:
             continue
-        df[ERROR_CODE_CANONICAL_HEADER] = df[error_code_header].fillna("").astype(str).str.strip()
+        df[ERROR_CODE_CANONICAL_HEADER] = df[error_code_header].map(normalize_error_code_label)
         df = df[df[ERROR_CODE_CANONICAL_HEADER] != ""]
         if df.empty:
             continue
