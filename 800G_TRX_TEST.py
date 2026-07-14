@@ -588,10 +588,15 @@ def extract_error_code(value: object) -> str:
         return ""
     if text.lower() in {"0", "0.0"}:
         return ""
-    prefix = text.split(":", 1)[0].strip()
-    if not prefix:
+
+    # FailureCodeID can include measurement details after the code, for example
+    # "RLM=0.92" or "Sen_LSB=0.00;OMA_Sen_LSB=-0.05".  The Excel Error code
+    # column and the equipment-status distribution only need the code name.
+    for separator in ("=", ":", ";"):
+        text = text.split(separator, 1)[0].strip()
+    if not text:
         return ""
-    return prefix.split(" ", 1)[0].strip()
+    return text.split(" ", 1)[0].strip().upper()
 
 
 def build_component_error_codes(df: pd.DataFrame) -> dict[str, str]:
