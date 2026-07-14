@@ -814,11 +814,11 @@ def build_equipment_status_table(report_results: dict[str, dict[str, object]]) -
         if not location_column:
             print("⚠️ TRX 資料查不到 Location 欄位，Location 會留空")
         df = _add_location_column(df, location_column)
-        for category in ["ATS"]:
+        for category in ["ATS", "DDMI", "RT", "LT", "HT"]:
             category_df = df[df["_category"] == category]
             if category_df.empty:
                 continue
-            expected_count = 24
+            expected_count = 24 if category == "ATS" else 8
             group_fields = ["Equipment", "Location"]
             for row in _compute_group_fpy(category_df, group_fields, module, expected_count):
                 row.update(
@@ -980,9 +980,16 @@ def populate_combined_data_analysis(workbook: Workbook, report_results: dict[str
     ws = ensure_data_analysis_template(workbook)
 
     trx_result = report_results.get("800G_TRX")
+    fixed_result = report_results.get("800G_Fixed_BER")
+    symbol_result = report_results.get("BER_Symbol_Error")
+
     combined_metrics: dict[str, dict[str, float]] = {}
     if trx_result:
-        combined_metrics["ATS"] = trx_result["metrics"].get("ATS", {})
+        combined_metrics.update(trx_result["metrics"])
+    if fixed_result:
+        combined_metrics["3T BER"] = fixed_result["metrics"].get("3T BER", {})
+    if symbol_result:
+        combined_metrics["TC BER"] = symbol_result["metrics"].get("TC BER", {})
 
     fpy_row_map = {
         "DDMI": 3,
@@ -1022,6 +1029,10 @@ def populate_combined_data_analysis(workbook: Workbook, report_results: dict[str
     if trx_result:
         trx_module = trx_result["module"]
         pareto_configs = [
+            ("DDMI", 28, 41),
+            ("RT", 43, 56),
+            ("LT", 58, 71),
+            ("HT", 73, 86),
             ("ATS", 88, 100),
         ]
         for station, start_row, clear_until_row in pareto_configs:
@@ -1038,6 +1049,34 @@ def populate_combined_data_analysis(workbook: Workbook, report_results: dict[str
                 clear_until_row=clear_until_row,
             )
 
+    if fixed_result:
+        fixed_module = fixed_result["module"]
+        input_total = fixed_result["metrics"].get("3T BER", {}).get("fpy_input", 0)
+        pareto_table = fixed_module.build_failed_device_pareto_table(
+            fixed_result["failed_devices"],
+            input_total,
+        )
+        fixed_module.write_pareto_table(
+            ws,
+            start_row=103,
+            table=pareto_table,
+            clear_until_row=115,
+        )
+
+    if symbol_result:
+        symbol_module = symbol_result["module"]
+        input_total = symbol_result["metrics"].get("TC BER", {}).get("fpy_input", 0)
+        pareto_table = symbol_module.build_pareto_table(
+            symbol_result["failed_components"],
+            "TC BER",
+            input_total,
+        )
+        symbol_module.write_pareto_table(
+            ws,
+            start_row=118,
+            table=pareto_table,
+            clear_until_row=130,
+        )
 
 
 def populate_equipment_performance_sheet(workbook: Workbook, report_results: dict[str, dict[str, object]]) -> None:
@@ -1066,7 +1105,20 @@ def populate_equipment_performance_sheet(workbook: Workbook, report_results: dic
 
     data_next_row = 1
     chart_next_row = 1
-    populate_equipment_performance_section(
+    data_next_row, chart_next_row = populate_equipment_performance_section(
+        data_ws,
+        chart_ws,
+        df,
+        categories=["DDMI"],
+        items=EQUIPMENT_PERFORMANCE_DDMI_ITEMS,
+        data_start_row=data_next_row,
+        chart_start_row=chart_next_row,
+        section_title="800G_TRX DDMI",
+        group_with_location=False,
+        component_column=component_column,
+        sort_columns=sort_columns,
+    )
+    data_next_row, chart_next_row = populate_equipment_performance_section(
         data_ws,
         chart_ws,
         df,
@@ -1079,7 +1131,20 @@ def populate_equipment_performance_sheet(workbook: Workbook, report_results: dic
         component_column=component_column,
         sort_columns=sort_columns,
     )
-
+    populate_equipment_performance_section(
+        data_ws,
+        chart_ws,
+        df,
+        categories=["LT", "HT", "RT"],
+        items=EQUIPMENT_PERFORMANCE_TH_ITEMS,
+        data_start_row=data_next_row,
+        chart_start_row=chart_next_row,
+        section_title="800G_TRX LT/HT/RT",
+        group_with_location=True,
+        split_by_location=True,
+        component_column=component_column,
+        sort_columns=sort_columns,
+    )
 
 
 def main() -> None:
@@ -1096,8 +1161,22 @@ def main() -> None:
             "sheet_prefix": "800G_TRX",
             "module_file": "800G_TRX_TEST.py",
             "module_name": "report_trx_test",
-            "categories": ["ATS"],
+            "categories": ["ATS", "DDMI", "LT", "HT", "RT", "其他"],
             "category_builder": lambda df, module: module.classify_ch_number_series(df[module.CH_NUMBER_HEADER]),
+        },
+        {
+            "sheet_prefix": "800G_Fixed_BER",
+            "module_file": "800G_Fixed_BER_Test.py",
+            "module_name": "report_fixed_ber_test",
+            "categories": ["3T_BER", "其他"],
+            "category_builder": lambda df, module: df[module.CH_NUMBER_HEADER].apply(module.classify_ch_number),
+        },
+        {
+            "sheet_prefix": "BER_Symbol_Error",
+            "module_file": "BER_Symbol_Error_Test.py",
+            "module_name": "report_symbol_error_test",
+            "categories": ["TC_BER", "其他"],
+            "category_builder": lambda df, module: df[module.CH_NUMBER_HEADER].apply(module.classify_ch_number),
         },
     ]
 
@@ -1131,6 +1210,8 @@ def main() -> None:
         hide_sheet(workbook, "Error Code")
         hide_sheet(workbook, EQUIPMENT_PERFORMANCE_DATA_SHEET)
         hide_sheet(workbook, "800G_TRX 其他")
+        hide_sheet(workbook, "800G_Fixed_BER 其他")
+        hide_sheet(workbook, "BER_Symbol_Error 其他")
 
         workbook.save(out_path)
         print("📁 Combined Excel 已輸出：", out_path)
