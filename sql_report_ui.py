@@ -23,6 +23,15 @@ BUTTON_LABEL = os.path.splitext(SCRIPT_NAME)[0]
 FIXED_BER_BUTTON_LABEL = os.path.splitext(FIXED_BER_SCRIPT_NAME)[0]
 BER_SYMBOL_ERROR_BUTTON_LABEL = os.path.splitext(BER_SYMBOL_ERROR_SCRIPT_NAME)[0]
 COMBINED_REPORT_BUTTON_LABEL = os.path.splitext(COMBINED_REPORT_SCRIPT_NAME)[0]
+SITE_OPTIONS = [
+    ("ATS", "ATS"),
+    ("DDMI", "DDMI"),
+    ("LT", "LT"),
+    ("HT", "HT"),
+    ("RT", "RT"),
+    ("3T_BER", "3T BER"),
+    ("TC_BER", "TC BER"),
+]
 DEFAULT_LOGIN_ACCOUNT = "xiang_lin@aoi.com.tw"
 DEFAULT_LOGIN_PASSWORD = "33eeddcC"
 DEFAULT_MAIL_RECIPIENT = "xiang_lin@aoi.com.tw"
@@ -286,6 +295,25 @@ def build_ui() -> tk.Tk:
     )
     output_dir_button.pack(side="left")
 
+    site_frame = ttk.Frame(content_frame, style="Card.TFrame", padding=(12, 10))
+    site_frame.pack(fill="x", pady=(0, 12))
+
+    ttk.Label(site_frame, text="站點", style="Title.TLabel").pack(side="left", padx=(0, 12))
+    site_vars = {site_key: tk.BooleanVar(value=True) for site_key, _label in SITE_OPTIONS}
+    for site_key, label in SITE_OPTIONS:
+        ttk.Checkbutton(
+            site_frame,
+            text=label,
+            variable=site_vars[site_key],
+        ).pack(side="left", padx=(0, 10))
+
+    def selected_site_args() -> list[str] | None:
+        selected_sites = [site_key for site_key, _label in SITE_OPTIONS if site_vars[site_key].get()]
+        if not selected_sites:
+            status_var.set("請至少勾選一個站點")
+            return None
+        return ["--sites", ",".join(selected_sites)]
+
     status_frame = ttk.Frame(content_frame, style="Card.TFrame", padding=(12, 10))
     status_frame.pack(fill="x")
 
@@ -507,11 +535,14 @@ def build_ui() -> tk.Tk:
         output_dir = resolve_output_dir()
         if not output_dir:
             return
+        site_args = selected_site_args()
+        if site_args is None:
+            return
         output_path = build_unique_combined_output_path(output_dir)
         if mail_schedule_var.get():
             pending_mail = True
             pending_mail_path = output_path
-        run_report(COMBINED_REPORT_SCRIPT_NAME, ["--output-path", output_path])
+        run_report(COMBINED_REPORT_SCRIPT_NAME, ["--output-path", output_path, *site_args])
 
     def cancel_schedule() -> None:
         nonlocal scheduled_job_id, scheduled_output_path, scheduled_output_dir
@@ -538,6 +569,10 @@ def build_ui() -> tk.Tk:
         nonlocal scheduled_job_id, scheduled_output_path, scheduled_output_dir, pending_mail, pending_mail_path
         if running_process is not None:
             status_var.set("查詢中，請稍候…")
+            return
+
+        site_args = selected_site_args()
+        if site_args is None:
             return
 
         output_dir = resolve_output_dir()
@@ -577,7 +612,7 @@ def build_ui() -> tk.Tk:
             if mail_schedule_var.get():
                 pending_mail = True
                 pending_mail_path = scheduled_output_path
-            run_report(COMBINED_REPORT_SCRIPT_NAME, ["--output-path", scheduled_output_path])
+            run_report(COMBINED_REPORT_SCRIPT_NAME, ["--output-path", scheduled_output_path, *site_args])
             if daily_schedule_var.get():
                 next_run = next_daily_run(schedule_time)
                 scheduled_job_id = root.after(
